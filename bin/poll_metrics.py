@@ -47,6 +47,21 @@ def gpus_for(queue):
     return int(m.group(1)) if m else 0
 
 
+def inflight_agents(queue):
+    """Count our submitted-but-unfinished agents for this queue (pending+running).
+
+    Counts Slurm state, not just registered agents from /v3/metrics: agents
+    still waiting for a GPU slot are PENDING and haven't registered yet, so
+    counting only registered ones would over-provision on the next poll.
+    """
+    result = subprocess.run(
+        ["squeue", "-h", "--name", f"bk-{queue}", "-o", "%i"],
+        capture_output=True,
+        text=True,
+    )
+    return len([line for line in result.stdout.splitlines() if line.strip()])
+
+
 def build_sbatch(queue, path, partition, gpu_type, timelimit):
     cmd = [
         "sbatch",
@@ -82,13 +97,16 @@ def main():
 
     for queue in queues:
         scheduled = (job_queues.get(queue) or {}).get("scheduled", 0)
-        # Agents already up on this queue (idle+busy) are counted so repeated
-        # polls converge instead of over-provisioning.
-        have = (agent_queues.get(queue) or {}).get("total", 0)
+        # `have` = agents already registered (from /v3/metrics, incl. any
+        # external runners) OR our sbatch'd agents still pending a GPU slot,
+        # whichever is larger, so repeated polls converge instead of
+        # over-provisioning.
+        registered = (agent_queues.get(queue) or {}).get("total", 0)
+        have = max(registered, inflight_agents(queue))
         want = min(scheduled, cap)
         launch = max(0, want - have)
         print(
-            f"[{queue}] scheduled={scheduled} agents={have} cap={cap} launching={launch}",
+            f"[{queue}] scheduled={scheduled} have={have} cap={cap} launching={launch}",
             flush=True,
         )
         for _ in range(launch):
