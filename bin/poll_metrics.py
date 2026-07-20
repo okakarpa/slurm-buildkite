@@ -54,14 +54,14 @@ def build_sbatch(queue, path, partition, gpu_type, timelimit):
         f"--job-name=bk-{queue}",
         f"--partition={partition}",
         f"--time={timelimit}",
-        # Propagate the submitting environment (BUILDKITE_PATH etc.) to the agent.
-        f"--export=ALL,BUILDKITE_PATH={path}",
         f"--output={os.path.join(path, 'logs')}/agent-{queue}-%j.log",
     ]
     gpus = gpus_for(queue)
     if gpu_type and gpus:
         cmd.append(f"--gres=gpu:{gpu_type}:{gpus}")
-    cmd += [os.path.join(path, "bin/schedule_agent.sh"), queue]
+    # BUILDKITE_PATH is passed as a positional arg (not env) because Slurm/Spur
+    # copies the batch script to a spool dir and does not reliably propagate env.
+    cmd += [os.path.join(path, "bin/schedule_agent.sh"), queue, path]
     return cmd
 
 
