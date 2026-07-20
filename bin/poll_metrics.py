@@ -21,6 +21,8 @@ Config via environment:
                           taken from the trailing _<N> of the queue name and
                           requested as --gres=gpu:<type>:<N>. If unset, no GRES.
   SLURM_TIMELIMIT         agent job time limit (default "01:05:00").
+  SLURM_QOS               QOS to submit agents under (e.g. a burst/low-priority
+                          QOS to scale into idle capacity). Empty = scheduler default.
 """
 
 import json
@@ -62,7 +64,7 @@ def inflight_agents(queue):
     return len([line for line in result.stdout.splitlines() if line.strip()])
 
 
-def build_sbatch(queue, path, partition, gpu_type, timelimit):
+def build_sbatch(queue, path, partition, gpu_type, timelimit, qos):
     cmd = [
         "sbatch",
         "--parsable",
@@ -71,6 +73,8 @@ def build_sbatch(queue, path, partition, gpu_type, timelimit):
         f"--time={timelimit}",
         f"--output={os.path.join(path, 'logs')}/agent-{queue}-%j.log",
     ]
+    if qos:
+        cmd.append(f"--qos={qos}")
     gpus = gpus_for(queue)
     if gpu_type and gpus:
         cmd.append(f"--gres=gpu:{gpu_type}:{gpus}")
@@ -90,6 +94,7 @@ def main():
     partition = os.environ.get("SLURM_PARTITION", "default")
     gpu_type = os.environ.get("SLURM_GPU_TYPE", "")
     timelimit = os.environ.get("SLURM_TIMELIMIT", "01:05:00")
+    qos = os.environ.get("SLURM_QOS", "")
 
     metrics = get_metrics(token)
     job_queues = (metrics.get("jobs") or {}).get("queues") or {}
@@ -110,7 +115,7 @@ def main():
             flush=True,
         )
         for _ in range(launch):
-            cmd = build_sbatch(queue, path, partition, gpu_type, timelimit)
+            cmd = build_sbatch(queue, path, partition, gpu_type, timelimit, qos)
             result = subprocess.run(cmd, capture_output=True, text=True)
             if result.returncode == 0:
                 print(f"  sbatch ok: job {result.stdout.strip()}", flush=True)
